@@ -152,7 +152,7 @@ async def review_correction(correction_id: int, payload: CorrectionReview,
                                       .with_for_update().execution_options(populate_existing=True))
         if membership.status != "enrolled":
             raise HTTPException(409, "Участник больше не зачислен в поток")
-        members = await team_attendance_members(db, cohort, membership) if cohort.attendance_scope == "team" else [membership]
+        members = await team_attendance_members(db, cohort, membership, event_id=event.id) if cohort.attendance_scope == "team" else [membership]
         await record_team_attendance(db, cohort=cohort, event=event, members=members, actor=user,
                                      status="present" if row.was_present else "absent", method="manual",
                                      comment=f"Заявка на корректировку №{row.id}. {payload.comment}".strip())

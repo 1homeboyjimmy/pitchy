@@ -5,7 +5,7 @@ from datetime import datetime
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from accelerator_team_roster import attendance_team_roster
+from accelerator_team_roster import attendance_team_roster, separate_teams_for_event
 from models import (
     AcceleratorAttendanceRecord, AcceleratorCohort, AcceleratorEvent,
     AcceleratorMembership, AcceleratorTeam,
@@ -28,6 +28,27 @@ async def validate_attendance_policy(db, cohort_id, policy):
         ))).scalars())
         if team_ids != set(policy.excluded_events_by_team):
             raise HTTPException(422, "Все команды с исключениями должны принадлежать этому потоку")
+    if policy.separate_events_by_team:
+        linked_ids = set(await db.scalars(select(AcceleratorTeam.id).where(
+            AcceleratorTeam.cohort_id == cohort_id,
+            AcceleratorTeam.id.in_(policy.separate_events_by_team),
+            AcceleratorTeam.attendance_team_id.is_not(None),
+        )))
+        if linked_ids != set(policy.separate_events_by_team):
+            raise HTTPException(422, "Раздельный зачёт доступен связанным командам этого потока")
+    if policy.ignored_record_versions:
+        if await db.scalar(select(AcceleratorAttendanceRecord.id).where(
+            AcceleratorAttendanceRecord.id.in_(policy.ignored_record_versions),
+            AcceleratorAttendanceRecord.event_id.not_in(policy.event_ids),
+        ).limit(1)):
+            raise HTTPException(422, "Исключённые отметки должны принадлежать мероприятиям плана")
+
+
+def attendance_percent(present, total, policy):
+    if not total:
+        return None
+    decimals = (policy or {}).get("percent_decimals", 0)
+    return round(present * 100 / total, decimals) if decimals else round(present * 100 / total)
 
 
 async def _attendance_teams(db, cohorts):
@@ -60,17 +81,48 @@ async def effective_attendance_records(db, memberships, event_ids, *, cohorts=No
         AcceleratorAttendanceRecord.membership_id.in_(member_ids),
         AcceleratorAttendanceRecord.event_id.in_(event_ids),
     ).order_by(AcceleratorAttendanceRecord.updated_at, AcceleratorAttendanceRecord.id))).scalars().all()
+    independent = defaultdict(set)
+    ignored_versions = {}
+    for cohort in cohorts.values():
+        policy = cohort.attendance_policy or {}
+        ignored_versions.update({int(record_id): stamp for record_id, stamp in policy.get("ignored_record_versions", {}).items()})
+        if cohort.attendance_scope == "team" and policy.get("separate_events_by_team"):
+            for event_id in event_ids:
+                independent[event_id].update(separate_teams_for_event(policy, event_id))
+    independent = {event_id: teams for event_id, teams in independent.items() if teams}
+    direct_teams = {}
+    if independent:
+        roster = attendance_team_roster()
+        direct_teams = dict((await db.execute(select(roster.c.membership_id, roster.c.direct_team_id).where(
+            roster.c.membership_id.in_(team_by_member),
+        ))).all())
+
+    def group_key(member_id, event_id=None):
+        direct_team = direct_teams.get(member_id)
+        if direct_team in independent.get(event_id, ()):
+            return "team", direct_team
+        if member_id in team_by_member:
+            return "team", team_by_member[member_id]
+        return "member", member_id
+
     grouped = defaultdict(dict)
     for record in records:
-        member_id = record.membership_id
-        key = ("team", team_by_member[member_id]) if member_id in team_by_member else ("member", member_id)
-        previous = grouped[key].get(record.event_id)
+        if record.id in ignored_versions and record.updated_at and record.updated_at.isoformat() == ignored_versions[record.id]:
+            continue
+        marks = grouped[group_key(record.membership_id, record.event_id)]
+        previous = marks.get(record.event_id)
         if previous is None or record.status == "present" or previous.status != "present":
-            grouped[key][record.event_id] = record
+            marks[record.event_id] = record
+    if not independent:
+        return {member.id: grouped[group_key(member.id)] for member in memberships}
     result = {}
     for member in memberships:
-        key = ("team", team_by_member[member.id]) if member.id in team_by_member else ("member", member.id)
-        result[member.id] = grouped[key]
+        marks = {eid: record for eid, record in grouped[group_key(member.id)].items() if eid not in independent}
+        for event_id in independent:
+            record = grouped[group_key(member.id, event_id)].get(event_id)
+            if record is not None:
+                marks[event_id] = record
+        result[member.id] = marks
     return result
 
 
@@ -105,13 +157,14 @@ async def attendance_summaries(db, memberships, *, now=None, context=None):
         excluded = set(exclusions.get(str(team_id), exclusions.get(team_id, []))) if team_id else set()
         selected = event_ids[cohort.id] - excluded
         member_records = records.get(member.id, {})
-        attended = sum(record.status == "present" for event_id, record in member_records.items() if event_id in selected)
-        marked_count = sum(event_id in selected for event_id in member_records)
-        total = policy["planned_events"] - len(excluded) if policy else len(selected)
+        weights = {int(event_id): weight for event_id, weight in (policy or {}).get("event_weights", {}).items()}
+        attended = sum(weights.get(event_id, 1) for event_id, record in member_records.items() if event_id in selected and record.status == "present")
+        marked_count = sum(weights.get(event_id, 1) for event_id in member_records if event_id in selected)
+        total = policy["planned_events"] - sum(weights.get(event_id, 1) for event_id in excluded) if policy else len(selected)
         summaries[member.id] = {
             "present": attended, "marked": marked_count, "total": total,
             "unmarked": total - marked_count,
-            "percent": round(attended * 100 / total) if total else None,
-            "past_events": len(selected), "basis": "planned" if policy else "past",
+            "percent": attendance_percent(attended, total, policy),
+            "past_events": sum(weights.get(event_id, 1) for event_id in selected), "basis": "planned" if policy else "past",
         }
     return summaries

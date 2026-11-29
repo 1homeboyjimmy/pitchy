@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from accelerator_notification_service import enqueue_notification
-from accelerator_attendance_reporting import attendance_summaries
+from accelerator_attendance_reporting import attendance_percent, attendance_summaries
 from accelerator_team_roster import active_team_roster, linked_team_roster
 from accelerator_service import (
     add_audit,
@@ -552,12 +552,18 @@ async def cohort_teams_payload(
             summaries = await attendance_summaries(db, list({member.id: member for _, member in rows}.values()))
             from collections import defaultdict
             counts = defaultdict(lambda: [0, 0])
+            separate_teams = {int(team_id) for team_id in (cohort.attendance_policy or {}).get("separate_events_by_team", {})}
+            direct_members = set((await db.execute(select(AcceleratorTeamMember.team_id, AcceleratorTeamMember.membership_id).where(
+                AcceleratorTeamMember.team_id.in_(separate_teams), AcceleratorTeamMember.status == "active",
+            ))).all()) if separate_teams else set()
             for team_id, member in rows:
+                if team_id in separate_teams and (team_id, member.id) not in direct_members:
+                    continue
                 counts[team_id][0] += summaries[member.id]["present"]
                 counts[team_id][1] += summaries[member.id]["total"]
             for payload in payloads:
                 present, total = counts[payload["id"]]
-                payload["attendance_percent"] = round(present * 100 / total) if total else None
+                payload["attendance_percent"] = attendance_percent(present, total, cohort.attendance_policy)
         return {"teams": payloads}
     return await cached_json(cohort.id, f"cohort_teams_payload:user:{user.id}", snapshot)
 

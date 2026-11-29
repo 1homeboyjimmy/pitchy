@@ -41,6 +41,7 @@ def attendance_team_roster():
     return (
         select(
             func.coalesce(anchor.id, AcceleratorTeam.id).label("team_id"),
+            AcceleratorTeam.id.label("direct_team_id"),
             AcceleratorTeamMember.membership_id,
             AcceleratorTeam.cohort_id,
         )
@@ -53,3 +54,7 @@ def attendance_team_roster():
         .where(AcceleratorTeam.status == "active", AcceleratorTeamMember.status == "active")
         .subquery()
     )
+
+
+def separate_teams_for_event(policy, event_id):
+    return {int(team_id) for team_id, events in (policy or {}).get("separate_events_by_team", {}).items() if event_id in events}

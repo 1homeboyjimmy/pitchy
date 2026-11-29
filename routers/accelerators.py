@@ -4931,7 +4931,7 @@ async def mark_event_attendance(
         raise HTTPException(status_code=422, detail="Резидент не зачислен в этот поток")
     await require_tracker_membership_access(db, user, membership)
     if cohort.attendance_scope == "team":
-        members = await team_attendance_members(db, cohort, membership)
+        members = await team_attendance_members(db, cohort, membership, event_id=event.id)
         for member in members:
             await require_tracker_membership_access(db, user, member)
         await record_team_attendance(
@@ -5038,7 +5038,7 @@ async def check_in_to_event(
     if now > closes_at:
         raise HTTPException(status_code=409, detail="Время отметки посещения завершилось")
     if cohort.attendance_scope == "team":
-        members = await team_attendance_members(db, cohort, membership)
+        members = await team_attendance_members(db, cohort, membership, event_id=event.id)
         records = await record_team_attendance(
             db, cohort=cohort, event=event, members=members, actor=user,
             status="present", method="qr",
