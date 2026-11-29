@@ -249,3 +249,30 @@ async def test_linked_project_team_uses_shared_attendance_and_preserves_project_
             AcceleratorAttendanceRecord.status == "present",
         ))).all()
         assert {record.membership_id for record in marked} == {member.id, peer_member.id}
+
+        # A workbook can count a rescheduled event twice and score one event
+        # separately for linked projects while preserving the original rows.
+        root_mark = next(record for record in marked if record.membership_id == member.id)
+        old_version = root_mark.updated_at.isoformat()
+        event.ends_at = datetime.utcnow() - timedelta(minutes=1)
+        second = AcceleratorEvent(cohort_id=cohort.id, title="Rescheduled webinar",
+            starts_at=event.starts_at, ends_at=event.ends_at, status="completed",
+            checkin_code=uuid.uuid4().hex, created_by_user_id=actor.id, updated_by_user_id=actor.id)
+        db.add(second)
+        await db.commit()
+        await routes.update_cohort(cohort.id, CohortUpdate(attendance_policy=AttendancePolicy(
+            planned_events=13, event_ids=[event.id, second.id], event_weights={second.id: 2},
+            separate_events_by_team={linked.id: [event.id]}, ignored_record_versions={root_mark.id: old_version},
+            percent_decimals=1,
+        )), actor, db)
+        await routes.mark_event_attendance(second.id, AttendanceMark(membership_id=peer_member.id, status="present"), actor, db)
+        summaries = await attendance_summaries(db, [member, peer_member])
+        assert [(summaries[mid]["present"], summaries[mid]["total"], summaries[mid]["percent"])
+                for mid in (member.id, peer_member.id)] == [(2, 13, 15.4), (3, 13, 23.1)]
+        assert root_mark.status == "present" and root_mark.updated_at.isoformat() == old_version
+        teams = {team["id"]: team for team in (await cohort_teams_payload(db, cohort_id=cohort.id, user=actor))["teams"]}
+        assert teams[root.id]["attendance_percent"] == 15.4 and teams[linked.id]["attendance_percent"] == 23.1
+        await routes.mark_event_attendance(event.id, AttendanceMark(membership_id=member.id, status="present"), actor, db)
+        await db.refresh(root_mark)
+        assert root_mark.updated_at.isoformat() != old_version
+        assert (await attendance_summaries(db, [member]))[member.id]["percent"] == 23.1

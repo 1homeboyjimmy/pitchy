@@ -195,18 +195,28 @@ class AttendancePolicy(BaseModel):
     planned_events: int = Field(gt=0)
     event_ids: list[int] = Field(default_factory=list)
     excluded_events_by_team: dict[int, list[int]] = Field(default_factory=dict)
+    event_weights: dict[int, int] = Field(default_factory=dict)
+    separate_events_by_team: dict[int, list[int]] = Field(default_factory=dict)
+    ignored_record_versions: dict[int, str] = Field(default_factory=dict)
+    percent_decimals: Literal[0, 1] = 0
 
     @model_validator(mode="after")
     def validate_events(self):
         if (any(event_id <= 0 for event_id in self.event_ids)
                 or len(set(self.event_ids)) != len(self.event_ids)
-                or len(self.event_ids) > self.planned_events):
+                or sum(self.event_weights.get(event_id, 1) for event_id in self.event_ids) > self.planned_events
+                or any(event_id not in self.event_ids or weight < 1 for event_id, weight in self.event_weights.items())):
             raise ValueError("Укажите уникальные мероприятия в пределах общего плана посещений")
         for team_id, event_ids in self.excluded_events_by_team.items():
             if (team_id <= 0 or not event_ids or len(set(event_ids)) != len(event_ids)
                     or not set(event_ids).issubset(self.event_ids)
-                    or len(event_ids) >= self.planned_events):
+                    or sum(self.event_weights.get(event_id, 1) for event_id in event_ids) >= self.planned_events):
                 raise ValueError("Исключения команды должны содержать уникальные мероприятия плана и оставлять хотя бы одно мероприятие")
+        for team_id, event_ids in self.separate_events_by_team.items():
+            if team_id <= 0 or not event_ids or len(set(event_ids)) != len(event_ids) or not set(event_ids).issubset(self.event_ids):
+                raise ValueError("Раздельный зачёт возможен только для уникальных мероприятий плана")
+        if any(record_id <= 0 or not stamp for record_id, stamp in self.ignored_record_versions.items()):
+            raise ValueError("Укажите версию каждой исключённой отметки")
         return self
 
 

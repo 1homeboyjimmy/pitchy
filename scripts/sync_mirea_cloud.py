@@ -253,6 +253,10 @@ async def synchronize(db, schedule, attendance, *, cohort_id, actor_id, apply=Fa
     for correction in (await db.execute(select(AcceleratorAttendanceCorrection).where(
         AcceleratorAttendanceCorrection.cohort_id == cohort.id, AcceleratorAttendanceCorrection.status == 'approved'))).scalars():
         protected.add((member_teams.get(correction.membership_id), correction.event_id))
+    for team_id, split_events in (cohort.attendance_policy or {}).get('separate_events_by_team', {}).items():
+        child = by_id.get(int(team_id))
+        if child and child.attendance_team_id:
+            protected.update((child.attendance_team_id, event_id) for event_id in split_events)
     grouped = defaultdict(list)
     for project in projects:
         key = normalized(project['name'])
@@ -302,7 +306,9 @@ async def synchronize(db, schedule, attendance, *, cohort_id, actor_id, apply=Fa
     if policy:
         ids = sorted(set(policy['event_ids']) | {e.id for e in columns.values()})
         if ids != sorted(policy['event_ids']):
-            cohort.attendance_policy = {**policy, 'event_ids': ids, 'planned_events': max(policy['planned_events'], len(ids))}
+            weights = {int(event_id): weight for event_id, weight in policy.get('event_weights', {}).items()}
+            planned = max(policy['planned_events'], sum(weights.get(event_id, 1) for event_id in ids))
+            cohort.attendance_policy = {**policy, 'event_ids': ids, 'planned_events': planned}
     if any(report[k] for k in ('events_created', 'events_updated', 'attendance_records_changed')):
         db.add(AcceleratorAuditLog(accelerator_id=cohort.accelerator_id, cohort_id=cohort.id, actor_user_id=actor.id,
                action='mirea.cloud_synced', target_type='cohort', target_id=cohort.id,

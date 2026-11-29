@@ -5,34 +5,38 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from accelerator_program_progress_service import ProgramProgressService
-from accelerator_team_roster import attendance_team_roster
+from accelerator_team_roster import attendance_team_roster, separate_teams_for_event
 from models import (
     AcceleratorAttendanceRecord, AcceleratorAuditLog, AcceleratorMembership,
 )
 
 
-async def team_attendance_members(db, cohort, membership):
+async def team_attendance_members(db, cohort, membership, *, event_id=None):
     roster = attendance_team_roster()
-    team_id = (await db.execute(
-        select(roster.c.team_id)
+    team = (await db.execute(
+        select(roster.c.team_id, roster.c.direct_team_id)
         .where(
             roster.c.cohort_id == cohort.id,
             roster.c.membership_id == membership.id,
         )
-    )).scalar_one_or_none()
-    if team_id is None:
+    )).one_or_none()
+    if team is None:
         return [membership]
-    return list((await db.execute(
-        select(AcceleratorMembership)
-        .join(roster, roster.c.membership_id == AcceleratorMembership.id)
-        .where(
-            roster.c.team_id == team_id,
-            roster.c.cohort_id == cohort.id,
-            AcceleratorMembership.cohort_id == cohort.id,
-            AcceleratorMembership.status == "enrolled",
-            AcceleratorMembership.role == "resident",
-        ).order_by(AcceleratorMembership.id)
-    )).scalars())
+    team_id, direct_team_id = team
+    independent = separate_teams_for_event(cohort.attendance_policy, event_id)
+    selection = select(AcceleratorMembership)
+    selection = selection.join(roster, roster.c.membership_id == AcceleratorMembership.id).where(
+        roster.c.team_id == team_id,
+        roster.c.cohort_id == cohort.id,
+        AcceleratorMembership.cohort_id == cohort.id,
+        AcceleratorMembership.status == "enrolled",
+        AcceleratorMembership.role == "resident",
+    )
+    if direct_team_id in independent:
+        selection = selection.where(roster.c.direct_team_id == direct_team_id)
+    elif independent:
+        selection = selection.where(roster.c.direct_team_id.not_in(independent))
+    return list(await db.scalars(selection.order_by(AcceleratorMembership.id)))
 
 
 async def record_team_attendance(db, *, cohort, event, members, actor, status, method, comment=None):

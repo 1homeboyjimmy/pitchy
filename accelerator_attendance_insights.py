@@ -73,6 +73,14 @@ async def attendance_insights(db, cohort, *, now=None):
     ids_by_team = defaultdict(set)
     for team_id, member_id in links:
         ids_by_team[team_id].add(member_id)
+    independent_teams = {int(team_id) for team_id in (cohort.attendance_policy or {}).get("separate_events_by_team", {})}
+    if cohort.attendance_scope == "team" and independent_teams:
+        separated_members = (await db.execute(select(roster.c.team_id, roster.c.membership_id).where(
+            roster.c.direct_team_id.in_(independent_teams),
+            roster.c.cohort_id == cohort.id,
+        ))).all()
+        for team_id, member_id in separated_members:
+            ids_by_team[team_id].discard(member_id)
     projects = dict((await db.execute(select(Project.id, Project.passport["accelerator_track"].as_string()).where(
         Project.id.in_([team.project_id for team in teams if team.project_id]),
     ))).all()) if teams else {}
