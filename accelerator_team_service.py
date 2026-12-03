@@ -327,7 +327,7 @@ async def team_dict(
 ) -> dict:
     cohort = await get_cohort(db, team.cohort_id)
     project = await db.get(Project, team.project_id) if team.project_id else None
-    owner = await owner_membership(db, team)
+    owner = await owner_membership(db, team) if team.owner_membership_id is not None else None
     tracker_assignment = (await db.execute(
         select(AcceleratorTeamTrackerAssignment).where(
             AcceleratorTeamTrackerAssignment.team_id == team.id
@@ -408,7 +408,7 @@ async def team_dict(
                 or (shares_linked_team and member.status == "enrolled") else {}
             )},
         } for grant_id, member, person in linked_members)
-    viewer_is_owner = owner.user_id == viewer.id
+    viewer_is_owner = owner is not None and owner.user_id == viewer.id
     invitations = []
     if access_role == "manager" or (access_role == "resident" and viewer_is_owner):
         pending = (await db.execute(select(AcceleratorTeamInvitation).where(
@@ -422,7 +422,8 @@ async def team_dict(
         ]
     can_manage = bool(
         access_role == "resident"
-        and owner.user_id == viewer.id
+        and owner is not None
+        and viewer_is_owner
         and owner.status == "enrolled"
         and team.status == "active"
         and cohort.status not in FROZEN_COHORT_STATUSES
@@ -431,6 +432,7 @@ async def team_dict(
     return {
         "id": team.id,
         "name": team.name,
+        "track": team.track,
         "status": team.status,
         "max_members": team.max_members,
         "recruiting_open": bool(team.recruiting_open),
@@ -572,9 +574,10 @@ async def team_view_access(
     db: AsyncSession, *, team: AcceleratorTeam, user: User
 ) -> str:
     cohort = await get_cohort(db, team.cohort_id)
-    owner = await owner_membership(db, team)
-    if owner.user_id == user.id:
-        return "resident"
+    if team.owner_membership_id is not None:
+        owner = await owner_membership(db, team)
+        if owner.user_id == user.id:
+            return "resident"
     own_member = (await db.execute(
         select(AcceleratorTeamMember.id)
         .join(

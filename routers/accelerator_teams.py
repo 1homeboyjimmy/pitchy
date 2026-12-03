@@ -596,6 +596,7 @@ async def get_team_pool(
         teams = list((await db.execute(select(AcceleratorTeam).where(
             AcceleratorTeam.cohort_id == cohort.id,
             AcceleratorTeam.status == "active",
+            AcceleratorTeam.owner_membership_id.is_not(None),
         ).order_by(AcceleratorTeam.created_at))).scalars().all())
         team_rows = []
         for team in teams:

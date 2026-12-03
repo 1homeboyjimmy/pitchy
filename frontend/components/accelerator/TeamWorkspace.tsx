@@ -64,7 +64,8 @@ export type ResidentTeam = {
   project_attached?: boolean;
   project_state?: "project_pending" | "active";
   tracker?: { id: number; name: string } | null;
-  owner_membership_id: number;
+  owner_membership_id?: number | null;
+  track?: string | null;
   can_manage: boolean;
   can_attach_project?: boolean;
   members: TeamMember[];
