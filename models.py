@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, JSON, Numeric, UniqueConstraint, Index, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, JSON, Numeric, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import Base
@@ -804,6 +804,10 @@ class AcceleratorMatch(Base):
 class AcceleratorTeam(Base):
     __tablename__ = "accelerator_teams"
     __table_args__ = (
+        CheckConstraint(
+            "owner_membership_id IS NOT NULL OR (NOT recruiting_open AND project_id IS NULL)",
+            name="ck_accelerator_team_unassigned_owner",
+        ),
         Index(
             "uq_accelerator_team_active_project",
             "cohort_id",
@@ -829,13 +833,14 @@ class AcceleratorTeam(Base):
     project_id: Mapped[int | None] = mapped_column(
         ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    owner_membership_id: Mapped[int] = mapped_column(
-        ForeignKey("accelerator_memberships.id", ondelete="RESTRICT"), index=True
+    owner_membership_id: Mapped[int | None] = mapped_column(
+        ForeignKey("accelerator_memberships.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     attendance_team_id: Mapped[int | None] = mapped_column(
         ForeignKey("accelerator_teams.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(500))
+    track: Mapped[str | None] = mapped_column(String(100), nullable=True)
     max_members: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
     recruiting_open: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true")

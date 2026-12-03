@@ -147,7 +147,8 @@ class AcceleratorTeamResponse(BaseModel):
     max_members: int
     attendance_percent: int | float | None = None
     recruiting_open: bool = True
-    owner_membership_id: int
+    owner_membership_id: int | None = None
+    track: str | None = None
     project: AcceleratorTeamProject | None = None
     project_attached: bool = False
     project_state: Literal["project_pending", "active"] = "project_pending"

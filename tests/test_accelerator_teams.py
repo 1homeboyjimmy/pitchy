@@ -355,6 +355,35 @@ def _status(error: pytest.ExceptionInfo[HTTPException]) -> int:
 
 
 @pytest.mark.asyncio
+async def test_manager_sees_imported_teams_awaiting_captains():
+    async with AsyncSessionLocal() as db:
+        _, organizer, _, cohort = await _create_cohort_context(db, uuid.uuid4().hex[:10])
+        resident = User(email=f"{uuid.uuid4().hex}@example.test", name="Resident")
+        db.add(resident)
+        await db.commit()
+        context = await _enroll_resident(
+            db, cohort_id=cohort["id"], manager=organizer, resident=resident, with_project=False,
+        )
+        drafts = [
+            AcceleratorTeam(cohort_id=cohort["id"], name=name, track="Технологический трек",
+                            recruiting_open=False, created_by_user_id=organizer.id)
+            for name in ("Team A", "Team B")
+        ]
+        db.add_all(drafts)
+        await db.commit()
+
+        view = await list_cohort_teams(cohort["id"], organizer, db)
+        assert {team["id"] for team in view["teams"]} == {team.id for team in drafts}
+        assert all(team["track"] == "Технологический трек" and team["owner_membership_id"] is None
+                   and team["members"] == [] and not team["can_manage"] for team in view["teams"])
+        pool = await get_team_pool(context.membership_id, resident, db)
+        assert pool["teams"] == []
+        with pytest.raises(HTTPException) as error:
+            await create_team_application(drafts[0].id, AcceleratorTeamApplicationCreate(), resident, db)
+        assert error.value.status_code == 409
+
+
+@pytest.mark.asyncio
 async def test_resident_without_project_creates_team_and_attaches_project_later():
     suffix = uuid.uuid4().hex[:10]
     async with AsyncSessionLocal() as db:

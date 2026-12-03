@@ -174,6 +174,7 @@ export function TeamManager({ cohortId, token, trackersEnabled = true, focusTeam
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 [overflow-wrap:anywhere]">
             <h2 id="team-title" className="text-2xl">{selected.name}</h2>
+            {selected.track && <p className="mt-1 text-sm text-white/50">{selected.track}</p>}
             {hasDistinctProjectName(selected) && <p className="mt-1 text-sm text-white/40">Проект: {selected.project?.name}</p>}
             {!selected.project && <p className="mt-1 text-sm text-white/40">Проект не привязан</p>}
           </div>
@@ -193,8 +194,10 @@ export function TeamManager({ cohortId, token, trackersEnabled = true, focusTeam
         <section>
           <p className="mb-4 text-sm text-white/60">Посещаемость {attendanceLabel(selected)}</p>
           <h3>Капитан</h3>
-          <div className="mt-3">{selected.members.filter(member => member.membership_id === selected.owner_membership_id)
-            .map(member => <Member key={member.id} member={member} captain />)}</div>
+          {selected.owner_membership_id == null
+            ? <p className="mt-3 text-sm text-white/50">Капитан не указан</p>
+            : <div className="mt-3">{selected.members.filter(member => member.membership_id === selected.owner_membership_id)
+              .map(member => <Member key={member.id} member={member} captain />)}</div>}
         </section>
         <section className="mt-7">
           <h3>Участники</h3>
